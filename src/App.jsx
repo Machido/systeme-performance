@@ -3,6 +3,7 @@ import { supabase } from "./supabase.js";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, RadialBarChart, RadialBar, LineChart, Line, CartesianGrid, Legend, PieChart, Pie, Cell } from "recharts";
 import JSZip from "jszip";
 import { parseFrequency, encodeFrequency, formatFrequency, WEEKDAYS_FR, computeHabitStreak, habitGoal, streakLabel, unitLabel, weekProgress } from "./habitUtils.js";
+import { HabitInsights } from "./HabitCharts.jsx";
 
 const DEPTS = [
   { id: "ops", label: "Opérations", icon: "⚙️", color: "#4A90D9" },
@@ -372,6 +373,25 @@ export default function App() {
     load();
   }, []);
 
+  // ── Optional DB columns (added by migrations/*.sql). Until the SQL has been run, the app
+  // doesn't send them (so existing saves keep working) and shows a notice in the forms. ──
+  const [dbCols, setDbCols] = useState({}); // { habitValues: true|false, ... } (undefined = unknown)
+  useEffect(() => {
+    const probe = async (key, table, cols) => {
+      try {
+        const { error } = await supabase.from(table).select(cols).limit(1);
+        if (!error) setDbCols(c => ({ ...c, [key]: true }));
+        else if (error.code === "42703" || error.code === "PGRST204" || /column/i.test(error.message || "")) setDbCols(c => ({ ...c, [key]: false }));
+      } catch (e) {}
+    };
+    probe("habitValues", "habit_logs", "value");
+    probe("habitTargets", "habits", "unit,target_value");
+  }, []);
+  const OPTIONAL_COLS = [
+    { table: "habit_logs", key: "habitValues", cols: ["value"] },
+    { table: "habits", key: "habitTargets", cols: ["unit", "target_value"] },
+  ];
+
   // ── DEEP LINKS ──
   // Open a task / project edit modal from the URL:
   //   ?task=T123...     (alias: ?openTask=T123...)
@@ -454,6 +474,8 @@ export default function App() {
       
       // WORKAROUND: Remove abandonedReason/abandonReason to avoid schema cache bug
       const cleanRecord = { ...record };
+      // Don't send columns the database doesn't have yet (migration not run)
+      OPTIONAL_COLS.forEach(o => { if (o.table === table && dbCols[o.key] === false) o.cols.forEach(c => delete cleanRecord[c]); });
       if (table === 'tasks') {
         delete cleanRecord.abandonedReason; // with 'ed'
         delete cleanRecord.abandonReason;   // without 'ed' (used in UI)
@@ -523,8 +545,10 @@ export default function App() {
   const saveHabit = async () => {
     if (!form.name) return;
     let updated, record;
+    const hasTargets = dbCols.habitTargets !== false;
+    const targetFields = hasTargets ? { unit: (form.unit || "").trim() || null, target_value: parseDecimal(form.target_value) } : {};
     if (form.id) {
-      record = { ...habits.find(h => h.id === form.id), ...form, updated_at: getLocalDateTimeStr() };
+      record = { ...habits.find(h => h.id === form.id), ...form, ...targetFields, updated_at: getLocalDateTimeStr() };
       updated = habits.map(h => h.id === form.id ? record : h);
     } else {
       const id = "H" + Date.now();
@@ -537,6 +561,7 @@ export default function App() {
         target_days: form.target_days || 60,
         allowed_misses: form.allowed_misses || 0,
         target_frequency: form.target_frequency || "daily",
+        ...targetFields,
         archived: false,
         created_at: getLocalDateTimeStr(),
         updated_at: getLocalDateTimeStr(),
@@ -546,6 +571,12 @@ export default function App() {
     updateHabits(updated);
     await syncRecord("habits", record);
     setShowModal(null);
+  };
+
+  const parseDecimal = (v) => {
+    if (v === null || v === undefined || String(v).trim() === "") return null;
+    const n = parseFloat(String(v).replace(",", "."));
+    return isNaN(n) ? null : n;
   };
 
   const saveHabitLog = async () => {
@@ -558,7 +589,8 @@ export default function App() {
       logged_at: form.logged_at || new Date().toISOString(),
       completed: form.completed !== undefined ? form.completed : true,
       note: form.note || null,
-      time_spent_minutes: form.time_spent_minutes || null,
+      time_spent_minutes: form.time_spent_minutes ? parseInt(form.time_spent_minutes, 10) || null : null,
+      ...(dbCols.habitValues !== false ? { value: parseDecimal(form.value) } : {}),
       temp: form.temp || null,
       created_at: getLocalDateTimeStr(),
     };
@@ -924,11 +956,11 @@ export default function App() {
       updateJournal(journal.map(j => j.id === id ? record : j));
       await syncRecord("journal", record);
     } else if (table === "habits") {
-      const record = { ...habits.find(h => h.id === id), [field]: cellValue, updated_at: getLocalDateTimeStr() };
+      const record = { ...habits.find(h => h.id === id), [field]: field === "target_value" ? parseDecimal(cellValue) : cellValue, updated_at: getLocalDateTimeStr() };
       updateHabits(habits.map(h => h.id === id ? record : h));
       await syncRecord("habits", record);
     } else if (table === "habit_logs") {
-      const record = { ...habitLogs.find(hl => hl.id === id), [field]: cellValue };
+      const record = { ...habitLogs.find(hl => hl.id === id), [field]: field === "value" ? parseDecimal(cellValue) : cellValue };
       updateHabitLogs(habitLogs.map(hl => hl.id === id ? record : hl));
       await syncRecord("habit_logs", record);
     }
@@ -2622,6 +2654,7 @@ export default function App() {
                             );
                           })}
                         </div>
+                        <HabitInsights habit={habit} logs={habitLogs} color={dept.color} />
                       </div>
                     );
                   })}
@@ -2797,6 +2830,7 @@ export default function App() {
                             );
                           })}
                         </div>
+                        <HabitInsights habit={habit} logs={habitLogs} color={"#888"} />
                       </div>
                     );
                   })}
@@ -4254,6 +4288,8 @@ export default function App() {
                 { key: "target_frequency", label: "Fréquence", w: 110 },
                 { key: "target_days", label: "Jours cible", w: 90, type: "number" },
                 { key: "allowed_misses", label: "Ratés permis", w: 100, type: "number" },
+                { key: "unit", label: "Unité", w: 70 },
+                { key: "target_value", label: "Valeur cible", w: 100, type: "number" },
                 { key: "archived", label: "Archivé", w: 70, type: "select", options: [{ value: false, label: "Non" }, { value: true, label: "Oui" }] },
               ],
             },
@@ -4266,6 +4302,7 @@ export default function App() {
                 { key: "logged_at", label: "Date/Heure", w: 160, readonly: true },
                 { key: "completed", label: "Fait", w: 60, type: "select", options: [{ value: true, label: "Oui" }, { value: false, label: "Non" }] },
                 { key: "note", label: "Note", w: 200 },
+                { key: "value", label: "Valeur", w: 80, type: "number" },
                 { key: "time_spent_minutes", label: "Minutes", w: 80, type: "number" },
                 { key: "temp", label: "Temp", w: 60, type: "number" },
               ],
@@ -5641,6 +5678,22 @@ export default function App() {
                   </div>
                 </div>
 
+                <div style={s.row}>
+                  <div style={{ flex: 1 }}>
+                    <label style={s.label}>Unité de mesure (optionnel)</label>
+                    <input style={s.input} value={form.unit || ""} onChange={e => setForm({ ...form, unit: e.target.value })} placeholder="Ex: kg, min, pas" />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <label style={s.label}>Valeur cible (optionnel)</label>
+                    <input type="number" step="any" style={s.input} value={form.target_value ?? ""} onChange={e => setForm({ ...form, target_value: e.target.value })} placeholder="Ex: 78.8" />
+                  </div>
+                </div>
+                {dbCols.habitTargets === false && (
+                  <div style={{ fontSize: 11, color: "#B26A00", background: "#FFF6E5", borderRadius: 6, padding: "6px 10px", marginBottom: 8 }}>
+                    ⚠️ Unité et valeur cible ne sont pas encore enregistrées : la migration SQL <code>migrations/add_habit_values.sql</code> n'a pas été exécutée dans Supabase.
+                  </div>
+                )}
+
                 <div style={{ marginTop: 16 }}>
                   <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
                     <input 
@@ -5699,6 +5752,22 @@ export default function App() {
                     ❌ Manqué
                   </button>
                 </div>
+
+                <div style={s.row}>
+                  <div style={{ flex: 1 }}>
+                    <label style={s.label}>Valeur{form._habit.unit ? ` (${form._habit.unit})` : " (optionnel)"}</label>
+                    <input type="number" step="any" style={s.input} value={form.value ?? ""} onChange={e => setForm({ ...form, value: e.target.value })} placeholder={form._habit.target_value != null ? `Objectif : ${form._habit.target_value}` : "Ex: 85.4"} />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <label style={s.label}>Minutes (optionnel)</label>
+                    <input type="number" min="0" step="1" style={s.input} value={form.time_spent_minutes ?? ""} onChange={e => setForm({ ...form, time_spent_minutes: e.target.value })} placeholder="Ex: 30" />
+                  </div>
+                </div>
+                {dbCols.habitValues === false && (
+                  <div style={{ fontSize: 11, color: "#B26A00", background: "#FFF6E5", borderRadius: 6, padding: "6px 10px", marginBottom: 8 }}>
+                    ⚠️ La valeur ne sera pas enregistrée : la migration SQL <code>migrations/add_habit_values.sql</code> n'a pas été exécutée dans Supabase (les minutes, elles, le seront).
+                  </div>
+                )}
 
                 <label style={s.label}>Note (optionnel)</label>
                 <textarea style={{ ...s.input, resize: "vertical", minHeight: 60 }} value={form.note || ""} onChange={e => setForm({ ...form, note: e.target.value })} placeholder={form.completed === false ? "Pourquoi avez-vous manqué ?" : "Contexte ou observations..."} />

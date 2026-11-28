@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { supabase } from "./supabase.js";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, RadialBarChart, RadialBar, LineChart, Line, CartesianGrid, Legend, PieChart, Pie, Cell } from "recharts";
 import JSZip from "jszip";
-import { parseFrequency, encodeFrequency, formatFrequency, WEEKDAYS_FR, computeHabitStreak, habitGoal, streakLabel, unitLabel, weekProgress } from "./habitUtils.js";
+import { parseFrequency, encodeFrequency, formatFrequency, WEEKDAYS_FR, computeHabitStreak, habitGoal, streakLabel, unitLabel, weekProgress, localDayKey } from "./habitUtils.js";
 import { HabitInsights, ValueChart, habitValuePoints } from "./HabitCharts.jsx";
 import HealthView from "./HealthView.jsx";
 
@@ -665,7 +665,7 @@ export default function App() {
   const updateHabitLogs = (val) => setHabitLogs(val);
 
   const quickLogHabitNow = async (habitId, completed = true) => {
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = localDayKey(new Date());
     
     // Check if log already exists for today
     const existingLog = habitLogs.find(l => {
@@ -767,11 +767,9 @@ export default function App() {
       const d = new Date();
       d.setDate(d.getDate() - i);
       d.setHours(0, 0, 0, 0);
-      const dateStr = d.toISOString().split("T")[0];
+      const dateStr = localDayKey(d);
       const dayLogs = habitLogs.filter(l => {
-        const logDate = new Date(l.logged_at);
-        logDate.setHours(0, 0, 0, 0);
-        return l.habit_id === habitId && logDate.toISOString().split("T")[0] === dateStr;
+        return l.habit_id === habitId && localDayKey(new Date(l.logged_at)) === dateStr;
       });
       const completedCount = dayLogs.filter(l => l.completed).length;
       const failedCount = dayLogs.filter(l => !l.completed).length;
@@ -798,9 +796,10 @@ export default function App() {
       const newLog = {
         id: `HL${Date.now()}`,
         habit_id: habitId,
-        logged_at: dateStr + "T12:00:00", // Noon of that day (local time)
+        user_id: "default",
+        logged_at: dateStr + "T12:00:00", // Noon of that local day (no Z)
         completed,
-        notes: "",
+        note: "",
       };
       const updated = [...habitLogs, newLog];
       updateHabitLogs(updated);
@@ -2543,7 +2542,7 @@ export default function App() {
           const ungrouped = filteredHabits.filter(h => !h.department_id);
 
           // Today's habits for quick dashboard
-          const todayStr = new Date().toISOString().split("T")[0];
+          const todayStr = localDayKey(new Date());
           const todayLogs = habitLogs.filter(l => {
             const logDate = getLocalDateFromTimestamp(l.logged_at);
             return logDate === todayStr;
@@ -2810,7 +2809,7 @@ export default function App() {
                         <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
                           <span style={{ fontSize: 11, color: "#aaa", marginRight: 4 }}>7 derniers jours:</span>
                           {last7.map((day, idx) => {
-                            const dayName = new Date(day.date).toLocaleDateString('fr-FR', { weekday: 'short' });
+                            const dayName = parseLocalDate(day.date).toLocaleDateString('fr-FR', { weekday: 'short' });
                             const hasCompleted = day.completed > 0;
                             const hasFailed = day.failed > 0;
                             const isEmpty = !hasCompleted && !hasFailed;
@@ -2985,7 +2984,7 @@ export default function App() {
                         <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
                           <span style={{ fontSize: 11, color: "#aaa", marginRight: 4 }}>7 derniers jours:</span>
                           {last7.map((day, idx) => {
-                            const dayName = new Date(day.date).toLocaleDateString('fr-FR', { weekday: 'short' });
+                            const dayName = parseLocalDate(day.date).toLocaleDateString('fr-FR', { weekday: 'short' });
                             const hasCompleted = day.completed > 0;
                             const hasFailed = day.failed > 0;
                             const isEmpty = !hasCompleted && !hasFailed;

@@ -393,12 +393,48 @@ export default function App() {
   const [quickLogHabit, setQuickLogHabit] = useState(null);
   const [visibleHabits, setVisibleHabits] = useState({});
   const [habitFocusFilter, setHabitFocusFilter] = useState(true); // true = focus only, false = all
+  const [loadError, setLoadError] = useState(null);
+  const [habitsLive, setHabitsLive] = useState(null); // "realtime" | "poll" | null
+
+  const refreshBusy = useRef(false);
+  const refreshQueued = useRef(false);
+
+  // Reload habits + habit_logs. Used on Santé open, tab focus, realtime events, and polling fallback.
+  const refreshHabits = useCallback(async () => {
+    if (refreshBusy.current) { refreshQueued.current = true; return; }
+    refreshBusy.current = true;
+    try {
+      do {
+        refreshQueued.current = false;
+        try {
+          const [hRes, hlRes] = await Promise.all([
+            supabase.from("habits").select("*"),
+            supabase.from("habit_logs").select("*"),
+          ]);
+          const errors = [hRes.error && `habits: ${hRes.error.message}`, hlRes.error && `habit_logs: ${hlRes.error.message}`].filter(Boolean);
+          if (errors.length) {
+            console.error("🔴 Failed to load habits:", errors.join(" · "));
+            setLoadError(errors.join(" · "));
+          } else {
+            if (hRes.data) setHabits(hRes.data);
+            if (hlRes.data) setHabitLogs(hlRes.data);
+            setLoadError(null);
+          }
+        } catch (e) {
+          console.error("🔴 Failed to load habits:", e);
+          setLoadError(e?.message || String(e));
+        }
+      } while (refreshQueued.current);
+    } finally {
+      refreshBusy.current = false;
+    }
+  }, []);
 
   // ── LOAD from Supabase on mount ──
   useEffect(() => {
     const load = async () => {
       try {
-        const [{ data: p }, { data: t }, { data: j }, { data: h }, { data: hl }, { data: pm }] = await Promise.all([
+        const results = await Promise.all([
           supabase.from("projects").select("*"),
           supabase.from("tasks").select("*"),
           supabase.from("journal").select("*"),
@@ -406,17 +442,83 @@ export default function App() {
           supabase.from("habit_logs").select("*"),
           supabase.from("project_milestones").select("*").order("order_index", { ascending: true }),
         ]);
-        if (p?.length) setProjects(p);
-        if (t?.length) setTasks(t);
-        if (j?.length) setJournal(j);
-        if (h?.length) setHabits(h);
-        if (hl?.length) setHabitLogs(hl);
-        if (pm?.length) setProjectMilestones(pm);
-      } catch (e) {}
+        const names = ["projects", "tasks", "journal", "habits", "habit_logs", "project_milestones"];
+        const errors = results.map((r, i) => r.error && `${names[i]}: ${r.error.message}`).filter(Boolean);
+        if (errors.length) {
+          console.error("🔴 Failed to load data:", errors.join(" · "));
+          setLoadError(errors.join(" · "));
+        }
+        const [p, t, j, h, hl, pm] = results;
+        if (p.data?.length) setProjects(p.data);
+        if (t.data?.length) setTasks(t.data);
+        if (j.data?.length) setJournal(j.data);
+        if (h.data) setHabits(h.data);
+        if (hl.data) setHabitLogs(hl.data);
+        if (pm.data?.length) setProjectMilestones(pm.data);
+      } catch (e) {
+        console.error("🔴 Failed to load data:", e);
+        setLoadError(e?.message || String(e));
+      }
       setStorageReady(true);
     };
     load();
   }, []);
+
+  // Refetch habits when the Santé view opens (including /sante on first load).
+  useEffect(() => {
+    if (tab === "health" && storageReady) refreshHabits();
+  }, [tab, storageReady, refreshHabits]);
+
+  // Refetch when the page becomes visible or the window is focused (PWA coming back from the background).
+  useEffect(() => {
+    const onVis = () => { if (document.visibilityState === "visible") refreshHabits(); };
+    const onFocus = () => refreshHabits();
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [refreshHabits]);
+
+  // Live updates: subscribe to habit_logs if it is already in the supabase_realtime
+  // publication. Adding a table to the publication is a DB config change and is not
+  // done here. If the subscription is not accepted, fall back to a 60s poll while visible.
+  useEffect(() => {
+    let pollId = null;
+    let decided = false;
+    const startPoll = (reason) => {
+      if (pollId) return;
+      console.warn("habit_logs realtime unavailable, polling every 60s:", reason);
+      setHabitsLive("poll");
+      pollId = setInterval(() => {
+        if (document.visibilityState === "visible") refreshHabits();
+      }, 60 * 1000);
+    };
+    const channel = supabase
+      .channel("habit-logs-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "habit_logs" }, () => {
+        refreshHabits();
+      })
+      .subscribe((status, err) => {
+        if (status === "SUBSCRIBED") {
+          decided = true;
+          setHabitsLive("realtime");
+          if (pollId) { clearInterval(pollId); pollId = null; }
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          decided = true;
+          startPoll(err?.message || status);
+        }
+      });
+    const fallback = setTimeout(() => {
+      if (!decided) startPoll("subscription timed out");
+    }, 6000);
+    return () => {
+      clearTimeout(fallback);
+      if (pollId) clearInterval(pollId);
+      supabase.removeChannel(channel);
+    };
+  }, [refreshHabits]);
 
   // ── Optional DB columns (added by migrations/*.sql). Until the SQL has been run, the app
   // doesn't send them (so existing saves keep working) and shows a notice in the forms. ──
@@ -1736,6 +1838,24 @@ export default function App() {
       </div>
 
       <div style={s.body}>
+
+        {loadError && (
+          <div role="status" style={{
+            margin: "0 0 16px", padding: "10px 12px", borderRadius: 8,
+            background: "#FFF6E8", border: "1px solid #F0D2A0", color: "#7A5A14", fontSize: 13,
+          }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
+              <div>
+                <div style={{ fontWeight: 600, marginBottom: 2 }}>Impossible de charger les données.</div>
+                <div style={{ fontSize: 11, color: "#9A7428" }}>{loadError}</div>
+              </div>
+              <button type="button" onClick={() => refreshHabits()} style={{
+                padding: "6px 10px", borderRadius: 6, border: "1px solid #E0C080",
+                background: "#fff", color: "#7A5A14", cursor: "pointer", fontSize: 12, fontWeight: 600,
+              }}>Réessayer</button>
+            </div>
+          </div>
+        )}
 
         {/* ── SANTÉ (read-only, /sante or ?view=health) ── */}
         {tab === "health" && (

@@ -3,7 +3,7 @@ import { supabase } from "./supabase.js";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, RadialBarChart, RadialBar, LineChart, Line, CartesianGrid, Legend, PieChart, Pie, Cell } from "recharts";
 import JSZip from "jszip";
 import { parseFrequency, encodeFrequency, formatFrequency, WEEKDAYS_FR, computeHabitStreak, habitGoal, streakLabel, unitLabel, weekProgress } from "./habitUtils.js";
-import { HabitInsights } from "./HabitCharts.jsx";
+import { HabitInsights, ValueChart, habitValuePoints } from "./HabitCharts.jsx";
 
 const DEPTS = [
   { id: "ops", label: "Opérations", icon: "⚙️", color: "#4A90D9" },
@@ -411,11 +411,13 @@ export default function App() {
     probe("habitTargets", "habits", "unit,target_value");
     probe("milestoneDirection", "project_milestones", "direction");
     probe("projectDirection", "projects", "metric_direction");
+    probe("projectHabit", "projects", "metric_habit_id");
   }, []);
   const OPTIONAL_COLS = [
     { table: "habit_logs", key: "habitValues", cols: ["value"] },
     { table: "habits", key: "habitTargets", cols: ["unit", "target_value"] },
     { table: "projects", key: "projectDirection", cols: ["metric_direction"] },
+    { table: "projects", key: "projectHabit", cols: ["metric_habit_id"] },
   ];
 
   // ── DEEP LINKS ──
@@ -844,6 +846,16 @@ export default function App() {
       setShowModal(null);
       setCompletionJournal(null);
     }
+  };
+
+  // Current metric value of a project: latest value logged on the linked habit, else metric_final
+  const getProjectMetric = (p) => {
+    if (p?.metric_habit_id) {
+      const pts = habitValuePoints(p.metric_habit_id, habitLogs);
+      if (pts.length) return { value: pts[pts.length - 1].value, date: pts[pts.length - 1].date, fromHabit: true, points: pts };
+      return { value: p.metric_final ?? null, date: null, fromHabit: true, points: [] };
+    }
+    return { value: p?.metric_final ?? null, date: null, fromHabit: false, points: [] };
   };
 
   const saveProject = () => {
@@ -2182,25 +2194,36 @@ export default function App() {
                           </div>
                         )}
                         {/* Metric display */}
-                        {p.metric_label && (
-                          <div style={{ marginBottom: 6, padding: "8px 12px", background: "#f0f7ff", borderRadius: 6, border: "1px solid #d0e7ff" }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                              <span style={{ fontSize: 12, fontWeight: 600, color: "#444" }}>📊 {p.metric_label}{isDecreasing(p.metric_direction) && " ↓"}</span>
-                              {p.metric_final !== null && p.metric_final !== undefined && (
-                                <span style={{ fontSize: 11, fontWeight: 600, color: "#5b4ef8" }}>
-                                  {metricProgress(p.metric_start, p.metric_final, p.metric_target, p.metric_direction)}% atteint
-                                </span>
+                        {(p.metric_label || p.metric_habit_id) && (() => {
+                          const mc = getProjectMetric(p);
+                          const hasCur = mc.value !== null && mc.value !== undefined;
+                          const linkedHabit = p.metric_habit_id ? habits.find(h => h.id === p.metric_habit_id) : null;
+                          const unit = p.metric_unit || linkedHabit?.unit || "";
+                          return (
+                            <div style={{ marginBottom: 6, padding: "8px 12px", background: "#f0f7ff", borderRadius: 6, border: "1px solid #d0e7ff" }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                                <span style={{ fontSize: 12, fontWeight: 600, color: "#444" }}>📊 {p.metric_label || linkedHabit?.name}{isDecreasing(p.metric_direction) && " ↓"}{p.metric_habit_id && <span style={{ fontWeight: 400, color: "#888" }}> · 🔗 {linkedHabit?.name || "habitude"}</span>}</span>
+                                {hasCur && (
+                                  <span style={{ fontSize: 11, fontWeight: 600, color: "#5b4ef8" }}>
+                                    {metricProgress(p.metric_start, mc.value, p.metric_target, p.metric_direction)}% atteint
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: 11, color: "#666", marginTop: 2 }}>
+                                {hasCur ? (
+                                  <span>{p.metric_start || 0} → <strong>{mc.value}</strong> / {p.metric_target} {unit}{mc.date && <span style={{ color: "#aaa" }}> (le {mc.date})</span>}</span>
+                                ) : (
+                                  <span>{p.metric_start || 0} → {p.metric_target} {unit}</span>
+                                )}
+                              </div>
+                              {mc.fromHabit && mc.points.length > 1 && (
+                                <div style={{ marginTop: 6 }}>
+                                  <ValueChart points={mc.points} target={p.metric_target} startValue={p.metric_start} unit={unit} height={130} />
+                                </div>
                               )}
                             </div>
-                            <div style={{ fontSize: 11, color: "#666", marginTop: 2 }}>
-                              {p.metric_final !== null && p.metric_final !== undefined ? (
-                                <span>{p.metric_start || 0} → <strong>{p.metric_final}</strong> / {p.metric_target} {p.metric_unit}</span>
-                              ) : (
-                                <span>{p.metric_start || 0} → {p.metric_target} {p.metric_unit}</span>
-                              )}
-                            </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         <div style={{ display: "flex", gap: 8, fontSize: 11, color: "#aaa" }}>
                           {p.endDate && <span>📅 {p.endDate}</span>}
@@ -5065,6 +5088,21 @@ export default function App() {
                     </div>
                   </div>
 
+                  <div style={{ marginBottom: 8 }}>
+                    <label style={s.label}>Habitude liée (la valeur actuelle vient de ses logs) — optionnel</label>
+                    <select style={s.select} value={form.metric_habit_id || ""} disabled={dbCols.projectHabit === false} onChange={e => setForm({ ...form, metric_habit_id: e.target.value || null })}>
+                      <option value="">- Aucune (saisie manuelle) -</option>
+                      {habits.filter(h => !h.archived || h.id === form.metric_habit_id).map(h => (
+                        <option key={h.id} value={h.id}>{h.icon} {h.name}{h.unit ? ` (${h.unit})` : ""}</option>
+                      ))}
+                    </select>
+                    {dbCols.projectHabit === false && (
+                      <div style={{ fontSize: 11, color: "#B26A00", background: "#FFF6E5", borderRadius: 6, padding: "6px 10px", marginTop: 4 }}>
+                        ⚠️ Le lien n'est pas encore enregistré : la migration SQL <code>migrations/add_metric_habit_link.sql</code> n'a pas été exécutée dans Supabase.
+                      </div>
+                    )}
+                  </div>
+
                   <div style={s.row}>
                     <div style={{ flex: 1 }}>
                       <label style={s.label}>Départ (start)</label>
@@ -5093,7 +5131,27 @@ export default function App() {
                     )}
                   </div>
 
-                  {form.metric_start !== null && form.metric_target !== null && form.metric_final !== null && (
+                  {form.metric_habit_id && (() => {
+                    const mc = getProjectMetric(form);
+                    const hab = habits.find(h => h.id === form.metric_habit_id);
+                    const unit = form.metric_unit || hab?.unit || "";
+                    return (
+                      <div style={{ marginBottom: 8, padding: "8px 12px", background: "#fff", borderRadius: 6, fontSize: 13, color: "#666" }}>
+                        {mc.points.length > 0 ? (
+                          <>
+                            <div style={{ marginBottom: 4 }}>
+                              Valeur actuelle : <strong>{mc.value} {unit}</strong> (le {mc.date}) · progression <strong>{metricProgress(form.metric_start, mc.value, form.metric_target, form.metric_direction)}%</strong>
+                            </div>
+                            <ValueChart points={mc.points} target={form.metric_target} startValue={form.metric_start} unit={unit} height={170} />
+                          </>
+                        ) : (
+                          <span>Aucune valeur enregistrée sur « {hab?.name || "l'habitude"} » pour l'instant. Saisissez une valeur dans le log de l'habitude.</span>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {!form.metric_habit_id && form.metric_start !== null && form.metric_target !== null && form.metric_final !== null && (
                     <div style={{ marginTop: 8, padding: "8px 12px", background: "#fff", borderRadius: 6, fontSize: 13, color: "#666" }}>
                       Progress: <strong>{metricProgress(form.metric_start, form.metric_final, form.metric_target, form.metric_direction)}%</strong> atteint
                     </div>

@@ -36,7 +36,7 @@ export const isWeeklyKind = (habit) => parseFrequency(habit?.target_frequency).k
 // ── date helpers (local time) ──
 const pad = (n) => String(n).padStart(2, "0");
 export const localDayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+export const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 export const startOfWeek = (d) => { // Monday
   const x = startOfDay(d);
   x.setDate(x.getDate() - ((x.getDay() + 6) % 7));

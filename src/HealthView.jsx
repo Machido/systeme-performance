@@ -1,5 +1,6 @@
 // Read-only "Santé" view (/sante or ?view=health): weight, health habits, yoga/meditation progress,
 // fitness tests and Santé satisfaction. Pure display: never writes to the database.
+import { useRef, useLayoutEffect } from "react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine, BarChart, Bar } from "recharts";
 import { computeHabitStreak, parseFrequency, formatFrequency, localDayKey, startOfDay, startOfWeek, streakLabel, completedDaysInWeek } from "./habitUtils.js";
 import { habitValuePoints, weeklyMinutes, ValueChart } from "./HabitCharts.jsx";
@@ -119,6 +120,25 @@ function GridLegend({ color }) {
 }
 
 function CompletionGrid({ habit, logs, now, color }) {
+  const scrollerRef = useRef(null);
+  const userScrolledRef = useRef(false);
+  const applyingRef = useRef(false);
+
+  // If the grid overflows its card, show the current (rightmost) week.
+  // Re-apply after data refetches only if the user hasn't scrolled the row.
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    if (!el || userScrolledRef.current) return;
+    applyingRef.current = true;
+    el.scrollLeft = el.scrollWidth;
+    requestAnimationFrame(() => { applyingRef.current = false; });
+  }, [habit.id, logs]);
+
+  const onScroll = () => {
+    if (applyingRef.current) return;
+    userScrolledRef.current = true;
+  };
+
   const { done, missed } = dayStatus(habit.id, logs);
   const thisWeek = startOfWeek(now);
   const today = localDayKey(now);
@@ -126,6 +146,7 @@ function CompletionGrid({ habit, logs, now, color }) {
   for (let i = 7; i >= 0; i--) weeks.push(addDays(thisWeek, -7 * i));
   const dayNames = ["L", "M", "M", "J", "V", "S", "D"];
   return (
+    <div ref={scrollerRef} onScroll={onScroll} style={{ overflowX: "auto" }}>
     <div style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 3, marginRight: 2 }}>
         <div style={{ height: 16 }} />
@@ -149,6 +170,7 @@ function CompletionGrid({ habit, logs, now, color }) {
           })}
         </div>
       ))}
+    </div>
     </div>
   );
 }
@@ -303,7 +325,7 @@ export default function HealthView({ habits, habitLogs, projects, milestones, jo
                 <span>🔥 Série : <b>{st.streak} {streakLabel(st.unit, st.streak)}</b></span>
                 <span>✅ Réalisé : <b>{rate.pct}%</b> <span style={{ color: "#aaa" }}>({rate.label})</span></span>
               </div>
-              <div style={{ overflowX: "auto" }}><CompletionGrid habit={habit} logs={habitLogs} now={now} color={GREEN} /></div>
+              <CompletionGrid habit={habit} logs={habitLogs} now={now} color={GREEN} />
               {cfg.minutes && (
                 <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid #eee" }}>
                   {hasMin ? (

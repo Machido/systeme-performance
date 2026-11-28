@@ -4,6 +4,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, RadialBarCha
 import JSZip from "jszip";
 import { parseFrequency, encodeFrequency, formatFrequency, WEEKDAYS_FR, computeHabitStreak, habitGoal, streakLabel, unitLabel, weekProgress } from "./habitUtils.js";
 import { HabitInsights, ValueChart, habitValuePoints } from "./HabitCharts.jsx";
+import HealthView from "./HealthView.jsx";
 
 const DEPTS = [
   { id: "ops", label: "Opérations", icon: "⚙️", color: "#4A90D9" },
@@ -259,7 +260,14 @@ const getMilestoneTaskProgress = (milestoneId, tasks) => {
 };
 
 export default function App() {
-  const [tab, setTab] = useState("kanban");
+  // Bookmarkable view: ?view=health opens the read-only Santé view directly
+  const [tab, setTabState] = useState(() => new URLSearchParams(window.location.search).get("view") === "health" ? "health" : "kanban");
+  const setTab = (id) => {
+    setTabState(id);
+    const url = new URL(window.location.href);
+    if (id === "health") url.searchParams.set("view", "health"); else url.searchParams.delete("view");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  };
   const [projects, setProjects] = useState(initialProjects);
   const [projectMilestones, setProjectMilestones] = useState([]);
   const [tasks, setTasks] = useState(initialTasks);
@@ -1643,7 +1651,7 @@ export default function App() {
     logo: { fontSize: 18, fontWeight: 700, color: "#222" },
     deptBar: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" },
     deptBtn: (active) => ({ padding: "6px 12px", borderRadius: 8, border: "1px solid #eee", background: active ? "#5b4ef8" : "#fafafa", color: active ? "#fff" : "#666", cursor: "pointer", fontSize: 13, fontFamily: "sans-serif", transition: "all 0.15s", fontWeight: active ? 600 : 400 }),
-    tabs: { display: "flex", borderBottom: "1px solid #eee", padding: "0 24px", gap: 0, background: "#fff" },
+    tabs: { display: "flex", borderBottom: "1px solid #eee", padding: "0 24px", gap: 0, background: "#fff", overflowX: "auto", whiteSpace: "nowrap" },
     tabBtn: (active) => ({ padding: "12px 20px", background: "none", border: "none", borderBottom: active ? "2px solid #5b4ef8" : "2px solid transparent", color: active ? "#5b4ef8" : "#aaa", cursor: "pointer", fontSize: 14, fontFamily: "sans-serif", fontWeight: active ? 600 : 400, transition: "all 0.15s", marginBottom: -1 }),
     body: { padding: "24px" },
     section: { marginBottom: 24 },
@@ -1708,12 +1716,22 @@ export default function App() {
 
       {/* Tabs */}
       <div style={s.tabs}>
-        {[["kanban", "🗂 Kanban"], ["home", "🏠 Accueil"], ["habits", "🎯 Habitudes"], ["projects", "📁 Projets"], ["dashboard", "📊 Dashboard"], ["journal", "📝 Journal"], ["data", "🗄 Données"]].map(([id, label]) => (
+        {[["kanban", "🗂 Kanban"], ["home", "🏠 Accueil"], ["habits", "🎯 Habitudes"], ["projects", "📁 Projets"], ["dashboard", "📊 Dashboard"], ["health", "🩺 Santé"], ["journal", "📝 Journal"], ["data", "🗄 Données"]].map(([id, label]) => (
           <button key={id} style={s.tabBtn(tab === id)} onClick={() => setTab(id)}>{label}</button>
         ))}
       </div>
 
       <div style={s.body}>
+
+        {/* ── SANTÉ (read-only, ?view=health) ── */}
+        {tab === "health" && (
+          <HealthView
+            habits={habits} habitLogs={habitLogs} projects={projects} milestones={projectMilestones} journal={journal}
+            dbCols={dbCols} loaded={storageReady}
+            helpers={{ isMetricReached, metricProgress, isDecreasing }}
+            getProjectMetric={getProjectMetric} getTempEmoji={getTempEmoji}
+          />
+        )}
 
         {/* ── KANBAN ── */}
         {tab === "kanban" && (() => {

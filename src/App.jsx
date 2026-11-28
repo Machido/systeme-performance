@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { supabase } from "./supabase.js";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, RadialBarChart, RadialBar, LineChart, Line, CartesianGrid, Legend, PieChart, Pie, Cell } from "recharts";
 import JSZip from "jszip";
+import { parseFrequency, encodeFrequency, formatFrequency, WEEKDAYS_FR, computeHabitStreak, habitGoal, streakLabel, unitLabel, weekProgress } from "./habitUtils.js";
 
 const DEPTS = [
   { id: "ops", label: "Opérations", icon: "⚙️", color: "#4A90D9" },
@@ -535,6 +536,7 @@ export default function App() {
         icon: form.icon || (form.habit_type === "acquire" ? "✅" : "❌"),
         target_days: form.target_days || 60,
         allowed_misses: form.allowed_misses || 0,
+        target_frequency: form.target_frequency || "daily",
         archived: false,
         created_at: getLocalDateTimeStr(),
         updated_at: getLocalDateTimeStr(),
@@ -567,21 +569,10 @@ export default function App() {
     setForm({});
   };
 
+  const getHabitStreakInfo = (habit) => computeHabitStreak(habit, habitLogs);
   const getHabitStreak = (habitId) => {
-    const logs = habitLogs
-      .filter(l => l.habit_id === habitId && l.completed)
-      .sort((a, b) => new Date(b.logged_at) - new Date(a.logged_at));
-    if (!logs.length) return 0;
-    let streak = 0;
-    const now = new Date();
-    for (let i = 0; i < logs.length; i++) {
-      const logDate = new Date(logs[i].logged_at);
-      logDate.setHours(0, 0, 0, 0);
-      const daysDiff = Math.floor((now - logDate) / (1000 * 60 * 60 * 24));
-      if (daysDiff === i) streak++;
-      else break;
-    }
-    return streak;
+    const habit = habits.find(h => h.id === habitId);
+    return habit ? getHabitStreakInfo(habit).streak : 0;
   };
 
   const getHabitCompletionLast7Days = (habitId) => {
@@ -2469,9 +2460,11 @@ export default function App() {
                     {dept.icon} {dept.label.toUpperCase()}
                   </div>
                   {dept.habits.map(habit => {
-                    const streak = getHabitStreak(habit.id);
+                    const { streak, unit: streakUnit } = getHabitStreakInfo(habit);
+                    const goal = habitGoal(habit);
+                    const wp = weekProgress(habit, habitLogs);
                     const last7 = getHabitCompletionLast7Days(habit.id);
-                    const progress = Math.round((streak / habit.target_days) * 100);
+                    const progress = Math.round((streak / goal.n) * 100);
                     const typeIcon = habit.habit_type === "acquire" ? "🟢" : "🔴";
                     return (
                       <div key={habit.id} style={{ ...s.card, marginBottom: 12, borderLeft: `3px solid ${dept.color}` }}>
@@ -2558,11 +2551,11 @@ export default function App() {
                           <div>
                             <span style={{ fontSize: 11, color: "#aaa" }}>Série:</span>
                             <span style={{ fontSize: 14, fontWeight: 600, color: streak > 0 ? "#E85555" : "#888", marginLeft: 4 }}>
-                              {streak} jours {streak > 0 && "🔥"}
+                              {streak} {streakLabel(streakUnit, streak)} {streak > 0 && "🔥"}
                             </span>
                           </div>
                           <div>
-                            <span style={{ fontSize: 11, color: "#aaa" }}>Objectif: {habit.target_days} jours</span>
+                            <span style={{ fontSize: 11, color: "#aaa" }}>Objectif: {goal.n} {unitLabel(goal.unit, goal.n)}</span>
                           </div>
                           <div style={{ flex: 1 }}>
                             <div style={{ background: "#f0f0f0", borderRadius: 4, height: 6 }}>
@@ -2571,6 +2564,12 @@ export default function App() {
                             <span style={{ fontSize: 10, color: "#aaa" }}>{progress}%</span>
                           </div>
                         </div>
+
+                        {wp && (
+                          <div style={{ fontSize: 12, color: wp.ok ? "#2E9E4F" : "#666", marginBottom: 8 }}>
+                            🔁 {formatFrequency(habit.target_frequency)} · Cette semaine : {wp.done}/{wp.need} {wp.ok && "✅"}
+                          </div>
+                        )}
 
                         {/* Last 7 days - clickable */}
                         <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
@@ -2636,9 +2635,11 @@ export default function App() {
                     SANS DÉPARTEMENT
                   </div>
                   {ungrouped.map(habit => {
-                    const streak = getHabitStreak(habit.id);
+                    const { streak, unit: streakUnit } = getHabitStreakInfo(habit);
+                    const goal = habitGoal(habit);
+                    const wp = weekProgress(habit, habitLogs);
                     const last7 = getHabitCompletionLast7Days(habit.id);
-                    const progress = Math.round((streak / habit.target_days) * 100);
+                    const progress = Math.round((streak / goal.n) * 100);
                     const typeIcon = habit.habit_type === "acquire" ? "🟢" : "🔴";
                     return (
                       <div key={habit.id} style={{ ...s.card, marginBottom: 12 }}>
@@ -2724,11 +2725,11 @@ export default function App() {
                           <div>
                             <span style={{ fontSize: 11, color: "#aaa" }}>Série:</span>
                             <span style={{ fontSize: 14, fontWeight: 600, color: streak > 0 ? "#E85555" : "#888", marginLeft: 4 }}>
-                              {streak} jours {streak > 0 && "🔥"}
+                              {streak} {streakLabel(streakUnit, streak)} {streak > 0 && "🔥"}
                             </span>
                           </div>
                           <div>
-                            <span style={{ fontSize: 11, color: "#aaa" }}>Objectif: {habit.target_days} jours</span>
+                            <span style={{ fontSize: 11, color: "#aaa" }}>Objectif: {goal.n} {unitLabel(goal.unit, goal.n)}</span>
                           </div>
                           <div style={{ flex: 1 }}>
                             <div style={{ background: "#f0f0f0", borderRadius: 4, height: 6 }}>
@@ -2737,6 +2738,12 @@ export default function App() {
                             <span style={{ fontSize: 10, color: "#aaa" }}>{progress}%</span>
                           </div>
                         </div>
+
+                        {wp && (
+                          <div style={{ fontSize: 12, color: wp.ok ? "#2E9E4F" : "#666", marginBottom: 8 }}>
+                            🔁 {formatFrequency(habit.target_frequency)} · Cette semaine : {wp.done}/{wp.need} {wp.ok && "✅"}
+                          </div>
+                        )}
 
                         {/* Last 7 days - clickable */}
                         <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
@@ -4244,6 +4251,7 @@ export default function App() {
                 { key: "project_id", label: "Projet", w: 80, type: "select", options: [{ value: "", label: "-" }, ...projects.map(p => ({ value: p.id, label: p.id }))] },
                 { key: "habit_type", label: "Type", w: 90, type: "select", options: [{ value: "acquire", label: "🟢 Acquérir" }, { value: "eliminate", label: "🔴 Éliminer" }] },
                 { key: "icon", label: "Icône", w: 60 },
+                { key: "target_frequency", label: "Fréquence", w: 110 },
                 { key: "target_days", label: "Jours cible", w: 90, type: "number" },
                 { key: "allowed_misses", label: "Ratés permis", w: 100, type: "number" },
                 { key: "archived", label: "Archivé", w: 70, type: "select", options: [{ value: false, label: "Non" }, { value: true, label: "Oui" }] },
@@ -5582,6 +5590,45 @@ export default function App() {
                     </select>
                   </div>
                 </div>
+
+                {(() => {
+                  const f = parseFrequency(form.target_frequency);
+                  const kindValue = f.kind === "weekly" ? "weekly" : f.kind === "perweek" ? "perweek" : "daily";
+                  return (
+                    <div style={s.row}>
+                      <div style={{ flex: 1 }}>
+                        <label style={s.label}>Fréquence</label>
+                        <select style={s.select} value={kindValue} onChange={e => setForm({ ...form, target_frequency: encodeFrequency(e.target.value, e.target.value === "weekly" ? 6 : 3) })}>
+                          <option value="daily">Tous les jours</option>
+                          <option value="weekly">Chaque semaine, un jour précis</option>
+                          <option value="perweek">N jours par semaine</option>
+                        </select>
+                      </div>
+                      {kindValue === "weekly" && (
+                        <div style={{ flex: 1 }}>
+                          <label style={s.label}>Jour de la semaine</label>
+                          <select style={s.select} value={f.weekday || ""} onChange={e => setForm({ ...form, target_frequency: encodeFrequency("weekly", parseInt(e.target.value, 10) || null) })}>
+                            <option value="">N'importe quel jour</option>
+                            {WEEKDAYS_FR.map((d, i) => <option key={i} value={i + 1}>{d.charAt(0).toUpperCase() + d.slice(1)}</option>)}
+                          </select>
+                        </div>
+                      )}
+                      {kindValue === "perweek" && (
+                        <div style={{ flex: 1 }}>
+                          <label style={s.label}>Jours par semaine</label>
+                          <select style={s.select} value={f.perWeek} onChange={e => setForm({ ...form, target_frequency: encodeFrequency("perweek", e.target.value) })}>
+                            {[1, 2, 3, 4, 5, 6, 7].map(n => <option key={n} value={n}>{n}</option>)}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+                {parseFrequency(form.target_frequency).kind !== "daily" && (
+                  <div style={{ fontSize: 11, color: "#888", marginTop: -4, marginBottom: 8 }}>
+                    La série compte les semaines réussies d'affilée (lundi → dimanche). « Objectif » est converti en semaines et « Manqués autorisés » compte en semaines.
+                  </div>
+                )}
 
                 <div style={s.row}>
                   <div style={{ flex: 1 }}>

@@ -174,6 +174,29 @@ const formatTodayLabel = () => {
 
 const getDeptColor = (deptId) => DEPTS.find(d => d.id === deptId)?.color || "#888";
 
+// Direction of a metric: 'increase' (default, higher is better) or 'decrease' (lower is better, e.g. weight)
+const isDecreasing = (direction) => direction === 'decrease';
+
+// Is the target reached? increase: current >= target, decrease: current <= target
+const isMetricReached = (current, target, direction) => {
+  if (current === null || current === undefined || current === "" || target === null || target === undefined) return false;
+  return isDecreasing(direction) ? Number(current) <= Number(target) : Number(current) >= Number(target);
+};
+
+// Progress in % (not clamped). increase: (current-start)/(target-start); decrease: (start-current)/(start-target)
+const metricProgress = (start, current, target, direction) => {
+  if (current === null || current === undefined || current === "") return 0;
+  const st = Number(start) || 0, cur = Number(current), tg = Number(target);
+  if (isDecreasing(direction)) {
+    const den = st - tg;
+    if (den <= 0) return cur <= tg ? 100 : 0; // misconfigured (start not above target)
+    return Math.round(((st - cur) / den) * 100);
+  }
+  const den = tg - st;
+  if (!den) return cur >= tg ? 100 : 0;
+  return Math.round(((cur - st) / den) * 100);
+};
+
 // Calculate milestone completion
 const isMilestoneComplete = (milestone) => {
   if (milestone.current_value === null || milestone.current_value === undefined) return false;
@@ -183,8 +206,8 @@ const isMilestoneComplete = (milestone) => {
     return milestone.current_value <= milestone.target_value;
   }
   
-  // For count/metric: complete if current >= target
-  return milestone.current_value >= milestone.target_value;
+  // For count/metric: complete if current >= target (or <= target when direction = 'decrease')
+  return isMetricReached(milestone.current_value, milestone.target_value, milestone.direction);
 };
 
 const getProjectMilestones = (projectId, milestones) => {
@@ -386,10 +409,13 @@ export default function App() {
     };
     probe("habitValues", "habit_logs", "value");
     probe("habitTargets", "habits", "unit,target_value");
+    probe("milestoneDirection", "project_milestones", "direction");
+    probe("projectDirection", "projects", "metric_direction");
   }, []);
   const OPTIONAL_COLS = [
     { table: "habit_logs", key: "habitValues", cols: ["value"] },
     { table: "habits", key: "habitTargets", cols: ["unit", "target_value"] },
+    { table: "projects", key: "projectDirection", cols: ["metric_direction"] },
   ];
 
   // ── DEEP LINKS ──
@@ -2159,10 +2185,10 @@ export default function App() {
                         {p.metric_label && (
                           <div style={{ marginBottom: 6, padding: "8px 12px", background: "#f0f7ff", borderRadius: 6, border: "1px solid #d0e7ff" }}>
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                              <span style={{ fontSize: 12, fontWeight: 600, color: "#444" }}>📊 {p.metric_label}</span>
+                              <span style={{ fontSize: 12, fontWeight: 600, color: "#444" }}>📊 {p.metric_label}{isDecreasing(p.metric_direction) && " ↓"}</span>
                               {p.metric_final !== null && p.metric_final !== undefined && (
                                 <span style={{ fontSize: 11, fontWeight: 600, color: "#5b4ef8" }}>
-                                  {Math.round(((p.metric_final - (p.metric_start || 0)) / ((p.metric_target || 1) - (p.metric_start || 0))) * 100)}% atteint
+                                  {metricProgress(p.metric_start, p.metric_final, p.metric_target, p.metric_direction)}% atteint
                                 </span>
                               )}
                             </div>
@@ -5054,9 +5080,22 @@ export default function App() {
                     </div>
                   </div>
 
+                  <div style={{ marginBottom: 8 }}>
+                    <label style={s.label}>Sens de l'objectif</label>
+                    <select style={s.select} value={form.metric_direction || "increase"} disabled={dbCols.projectDirection === false} onChange={e => setForm({ ...form, metric_direction: e.target.value })}>
+                      <option value="increase">↑ Augmenter (plus haut = mieux)</option>
+                      <option value="decrease">↓ Diminuer (plus bas = mieux, ex. poids)</option>
+                    </select>
+                    {dbCols.projectDirection === false && (
+                      <div style={{ fontSize: 11, color: "#B26A00", background: "#FFF6E5", borderRadius: 6, padding: "6px 10px", marginTop: 4 }}>
+                        ⚠️ Le sens n'est pas encore enregistré : la migration SQL <code>migrations/add_metric_direction.sql</code> n'a pas été exécutée dans Supabase.
+                      </div>
+                    )}
+                  </div>
+
                   {form.metric_start !== null && form.metric_target !== null && form.metric_final !== null && (
                     <div style={{ marginTop: 8, padding: "8px 12px", background: "#fff", borderRadius: 6, fontSize: 13, color: "#666" }}>
-                      Progress: <strong>{Math.round(((form.metric_final - form.metric_start) / (form.metric_target - form.metric_start)) * 100)}%</strong> atteint
+                      Progress: <strong>{metricProgress(form.metric_start, form.metric_final, form.metric_target, form.metric_direction)}%</strong> atteint
                     </div>
                   )}
                 </div>
@@ -5072,7 +5111,7 @@ export default function App() {
                         const icon = isComplete ? "✅" : (m.current_value !== null && m.current_value !== undefined ? "⚠️" : "⏳");
                         const progress = m.type === 'currency' 
                           ? (m.current_value !== null ? Math.round((m.current_value / m.target_value) * 100) : 0)
-                          : (m.current_value !== null ? Math.round(((m.current_value - m.start_value) / (m.target_value - m.start_value)) * 100) : 0);
+                          : (m.current_value !== null ? metricProgress(m.start_value, m.current_value, m.target_value, m.direction) : 0);
                         
                         return (
                           <div key={m.id} style={{ background: "#fff", border: "1px solid #e0e0e0", borderRadius: 6, padding: 10 }}>
@@ -5082,9 +5121,9 @@ export default function App() {
                                   {icon} {m.label}
                                 </div>
                                 <div style={{ fontSize: 11, color: "#888", marginTop: 2 }}>
-                                  {m.type === 'count' && `${m.current_value !== null ? m.current_value : m.start_value}/${m.target_value}`}
+                                  {m.type === 'count' && `${m.current_value !== null ? m.current_value : m.start_value}/${m.target_value}${isDecreasing(m.direction) ? " ↓" : ""}`}
                                   {m.type === 'currency' && `${m.current_value !== null ? m.current_value : m.start_value}${m.unit}/${m.target_value}${m.unit}`}
-                                  {m.type === 'metric' && `${m.current_value !== null ? m.current_value : m.start_value} → ${m.target_value} ${m.unit}`}
+                                  {m.type === 'metric' && `${m.current_value !== null ? m.current_value : m.start_value} → ${m.target_value} ${m.unit}${isDecreasing(m.direction) ? " (plus bas = mieux)" : ""}`}
                                   {m.target_date && ` ● Cible: ${m.target_date}`}
                                   {m.completed_date && ` ✓ ${m.completed_date}`}
                                 </div>
@@ -5188,6 +5227,26 @@ export default function App() {
                         </div>
                       </div>
                       
+                      {form._editingMilestone.type !== 'currency' && (
+                        <div style={{ marginBottom: 10 }}>
+                          <label style={{ ...s.label, marginBottom: 4 }}>Sens de l'objectif</label>
+                          <select
+                            style={s.select}
+                            value={form._editingMilestone.direction || "increase"}
+                            disabled={dbCols.milestoneDirection === false}
+                            onChange={e => setForm({ ...form, _editingMilestone: { ...form._editingMilestone, direction: e.target.value } })}
+                          >
+                            <option value="increase">↑ Augmenter (atteint si actuel ≥ cible)</option>
+                            <option value="decrease">↓ Diminuer (atteint si actuel ≤ cible)</option>
+                          </select>
+                          {dbCols.milestoneDirection === false && (
+                            <div style={{ fontSize: 11, color: "#B26A00", background: "#FFF6E5", borderRadius: 6, padding: "6px 10px", marginTop: 4 }}>
+                              ⚠️ Le sens n'est pas encore enregistré : la migration SQL <code>migrations/add_metric_direction.sql</code> n'a pas été exécutée dans Supabase.
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 10 }}>
                         <div>
                           <label style={{ ...s.label, marginBottom: 4 }}>Start</label>
@@ -5271,6 +5330,7 @@ export default function App() {
                               target_date: m.target_date || null,
                               completed_date: m.completed_date || null,
                               order_index: m.order_index || 0,
+                              ...(dbCols.milestoneDirection !== false ? { direction: m.type === 'currency' ? 'increase' : (m.direction || 'increase') } : {}),
                             };
                             
                             if (m.id) {

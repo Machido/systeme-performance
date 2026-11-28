@@ -481,15 +481,17 @@ export default function App() {
     };
   }, [refreshHabits]);
 
-  // Live updates: subscribe to habit_logs if it is already in the supabase_realtime
-  // publication. Adding a table to the publication is a DB config change and is not
-  // done here. If the subscription is not accepted, fall back to a 60s poll while visible.
+  // Live updates: try a realtime subscription on habit_logs, and always poll every
+  // 60s while the page is visible as a fallback. The channel can report SUBSCRIBED
+  // after the socket join even when postgres_changes is then rejected because the
+  // table is not in the supabase_realtime publication. Adding it is a DB config
+  // change and is not done here. If Martin later enables it, inserts still appear
+  // immediately via the subscription; the poll stays as a safety net.
   useEffect(() => {
     let pollId = null;
-    let decided = false;
     const startPoll = (reason) => {
       if (pollId) return;
-      console.warn("habit_logs realtime unavailable, polling every 60s:", reason);
+      console.warn("habit_logs live updates: polling every 60s while visible —", reason);
       setHabitsLive("poll");
       pollId = setInterval(() => {
         if (document.visibilityState === "visible") refreshHabits();
@@ -498,21 +500,21 @@ export default function App() {
     const channel = supabase
       .channel("habit-logs-live")
       .on("postgres_changes", { event: "*", schema: "public", table: "habit_logs" }, () => {
+        setHabitsLive("realtime");
         refreshHabits();
       })
+      .on("system", {}, (payload) => {
+        if (payload?.status === "error") startPoll(payload.message || "realtime system error");
+      })
       .subscribe((status, err) => {
-        if (status === "SUBSCRIBED") {
-          decided = true;
-          setHabitsLive("realtime");
-          if (pollId) { clearInterval(pollId); pollId = null; }
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          decided = true;
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           startPoll(err?.message || status);
         }
       });
+    // Don't treat SUBSCRIBED as proof that postgres_changes works.
     const fallback = setTimeout(() => {
-      if (!decided) startPoll("subscription timed out");
-    }, 6000);
+      startPoll("realtime bind unconfirmed (habit_logs may not be in the supabase_realtime publication)");
+    }, 2500);
     return () => {
       clearTimeout(fallback);
       if (pollId) clearInterval(pollId);

@@ -1,4 +1,4 @@
-// Read-only "Santé" view (?view=health): weight, health habits, yoga/meditation progress,
+// Read-only "Santé" view (/sante or ?view=health): weight, health habits, yoga/meditation progress,
 // fitness tests and Santé satisfaction. Pure display: never writes to the database.
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine, BarChart, Bar } from "recharts";
 import { computeHabitStreak, parseFrequency, formatFrequency, localDayKey, startOfDay, startOfWeek, streakLabel, completedDaysInWeek } from "./habitUtils.js";
@@ -206,7 +206,7 @@ export default function HealthView({ habits, habitLogs, projects, milestones, jo
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <div style={{ fontSize: 13, color: "#aaa", fontWeight: 600 }}>🩺 SANTÉ — SUIVI EN LECTURE SEULE</div>
         <button style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid #ddd", background: "#fff", cursor: "pointer", fontSize: 12 }}
-          onClick={() => { const url = `${window.location.origin}${window.location.pathname}?view=health`; navigator.clipboard?.writeText(url); }}
+          onClick={() => { const url = `${window.location.origin}/sante`; navigator.clipboard?.writeText(url); }}
           title="Copier le lien de cette vue">🔗 Copier le lien</button>
       </div>
 

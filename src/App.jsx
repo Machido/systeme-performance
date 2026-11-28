@@ -259,13 +259,27 @@ const getMilestoneTaskProgress = (milestoneId, tasks) => {
   };
 };
 
+const isSantePath = (pathname = window.location.pathname) => {
+  const p = pathname.replace(/\/+$/, "") || "/";
+  return p === "/sante" || p === "/sante.html";
+};
+
+const isHealthDeepLink = (loc = window.location) =>
+  isSantePath(loc.pathname) || new URLSearchParams(loc.search).get("view") === "health";
+
 export default function App() {
-  // Bookmarkable view: ?view=health opens the read-only Santé view directly
-  const [tab, setTabState] = useState(() => new URLSearchParams(window.location.search).get("view") === "health" ? "health" : "kanban");
+  // Bookmarkable Santé view: /sante or ?view=health opens it directly.
+  // /sante has its own HTML + manifest so a home-screen shortcut is not
+  // sent back to "/" by the main app's start_url.
+  const [tab, setTabState] = useState(() => isHealthDeepLink() ? "health" : "kanban");
   const setTab = (id) => {
     setTabState(id);
     const url = new URL(window.location.href);
-    if (id === "health") url.searchParams.set("view", "health"); else url.searchParams.delete("view");
+    if (id === "health") {
+      if (!isSantePath(url.pathname)) url.searchParams.set("view", "health");
+    } else {
+      url.searchParams.delete("view");
+    }
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   };
   const [projects, setProjects] = useState(initialProjects);
@@ -1723,7 +1737,7 @@ export default function App() {
 
       <div style={s.body}>
 
-        {/* ── SANTÉ (read-only, ?view=health) ── */}
+        {/* ── SANTÉ (read-only, /sante or ?view=health) ── */}
         {tab === "health" && (
           <HealthView
             habits={habits} habitLogs={habitLogs} projects={projects} milestones={projectMilestones} journal={journal}

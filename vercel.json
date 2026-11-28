@@ -1,4 +1,8 @@
 {
+  "rewrites": [
+    { "source": "/sante", "destination": "/sante.html" },
+    { "source": "/sante/", "destination": "/sante.html" }
+  ],
   "crons": [
     {
       "path": "/api/daily-summary",

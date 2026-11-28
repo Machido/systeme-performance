@@ -92,6 +92,32 @@ const completionRate = (habit, logs, now) => {
   return { pct: total ? Math.round((ok / total) * 100) : 0, label: `${ok}/${total} semaines` };
 };
 
+const weekRangeLabel = (ws) => {
+  const start = localDayKey(ws);
+  const end = localDayKey(addDays(ws, 6));
+  const [, sm, sd] = start.split("-");
+  const [, em, ed] = end.split("-");
+  return sm === em ? `${sd}–${ed}/${sm}` : `${sd}/${sm}–${ed}/${em}`;
+};
+
+function GridLegend({ color }) {
+  const swatch = (style) => (
+    <span style={{ width: 12, height: 12, borderRadius: 3, display: "inline-block", boxSizing: "border-box", flexShrink: 0, ...style }} />
+  );
+  const item = (mark, label) => (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>{mark}{label}</span>
+  );
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", margin: "0 0 12px", fontSize: 10, color: "#888" }}>
+      {item(swatch({ background: "#ececec" }), "Vide (passé)")}
+      {item(swatch({ background: color || GREEN }), "Fait")}
+      {item(swatch({ background: "#F6C9C9" }), "Manqué")}
+      {item(swatch({ background: "transparent", border: "1px dashed #ccc" }), "À venir")}
+      {item(swatch({ background: "#ececec", boxShadow: `0 0 0 2px ${PURPLE}` }), "Aujourd'hui")}
+    </div>
+  );
+}
+
 function CompletionGrid({ habit, logs, now, color }) {
   const { done, missed } = dayStatus(habit.id, logs);
   const thisWeek = startOfWeek(now);
@@ -100,19 +126,26 @@ function CompletionGrid({ habit, logs, now, color }) {
   for (let i = 7; i >= 0; i--) weeks.push(addDays(thisWeek, -7 * i));
   const dayNames = ["L", "M", "M", "J", "V", "S", "D"];
   return (
-    <div style={{ display: "flex", gap: 3, alignItems: "flex-start" }}>
+    <div style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
       <div style={{ display: "flex", flexDirection: "column", gap: 3, marginRight: 2 }}>
-        <div style={{ height: 12 }} />
+        <div style={{ height: 16 }} />
         {dayNames.map((n, i) => <div key={i} style={{ height: 14, lineHeight: "14px", fontSize: 9, color: "#bbb" }}>{n}</div>)}
       </div>
       {weeks.map(ws => (
-        <div key={localDayKey(ws)} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-          <div style={{ height: 12, fontSize: 9, color: "#bbb", textAlign: "center" }}>{shortDate(localDayKey(ws))}</div>
+        <div key={localDayKey(ws)} style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "center", minWidth: 48 }}>
+          <div style={{ height: 16, fontSize: 8, color: "#888", textAlign: "center", lineHeight: "16px", whiteSpace: "nowrap" }}>{weekRangeLabel(ws)}</div>
           {[0, 1, 2, 3, 4, 5, 6].map(i => {
             const key = localDayKey(addDays(ws, i));
             const future = key > today;
+            const isToday = key === today;
             const bg = done.has(key) ? color : missed.has(key) ? "#F6C9C9" : future ? "transparent" : "#ececec";
-            return <div key={i} title={`${key}${done.has(key) ? " ✓" : missed.has(key) ? " ✗" : ""}`} style={{ width: 14, height: 14, borderRadius: 3, background: bg, border: future ? "1px dashed #e5e5e5" : "none", boxSizing: "border-box" }} />;
+            const titleBits = [key, isToday ? "aujourd'hui" : "", done.has(key) ? "✓" : missed.has(key) ? "✗" : ""].filter(Boolean);
+            return <div key={i} title={titleBits.join(" · ")} style={{
+              width: 14, height: 14, borderRadius: 3, background: bg,
+              border: future && !isToday ? "1px dashed #e5e5e5" : "none",
+              boxShadow: isToday ? `0 0 0 2px ${PURPLE}` : "none",
+              boxSizing: "border-box",
+            }} />;
           })}
         </div>
       ))}
@@ -253,6 +286,7 @@ export default function HealthView({ habits, habitLogs, projects, milestones, jo
 
       {/* 2. Habits */}
       <SectionTitle n={2}>HABITUDES (8 DERNIÈRES SEMAINES)</SectionTitle>
+      <GridLegend color={GREEN} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 12 }}>
         {healthHabits.map(({ cfg, habit }) => {
           const st = computeHabitStreak(habit, habitLogs, now);
